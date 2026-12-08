@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Discounted Cash Flow (DCF) and Net Present Value Calculator</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #f2f6f7; color: #17303c; font: 1rem/1.55 system-ui, sans-serif; }
+main { max-width: 980px; margin: auto; padding: clamp(1rem, 5vw, 3rem); }
+h1 { font-size: clamp(1.8rem, 5vw, 2.8rem); line-height: 1.12; letter-spacing: -.035em; margin: 0 0 1.5rem; }
+h2 { font-size: 1.2rem; margin: 0 0 .8rem; }
+section { background: white; border: 1px solid #d1dfe4; border-radius: .9rem; padding: clamp(1rem, 3vw, 1.5rem); margin-bottom: 1rem; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; }
+label { display: flex; flex-direction: column; justify-content: space-between; gap: .4rem; font-weight: 600; }
+input, button { font: inherit; color: inherit; border: 1px solid #758f9a; border-radius: .4rem; padding: .55rem .7rem; }
+input { width: 100%; }
+button { background: #e7f1f5; cursor: pointer; margin-top: 1rem; }
+:focus-visible { outline: 3px solid #197595; outline-offset: 2px; }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: .55rem .6rem; border-bottom: 1px solid #d1dfe4; text-align: right; }
+th:first-child { text-align: left; }
+td { white-space: nowrap; }
+.npv { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .3rem 1rem; background: #173b4e; color: white; font-weight: 700; border-radius: .5rem; padding: .8rem 1rem; margin-top: 1rem; }
+output { font-size: 1.2rem; }
+#error { color: #922d23; margin: .65rem 0 0; }
+#explanation { margin: .75rem 0 0; }
+dl { margin: 0; }
+dt { font-weight: 650; margin-top: .75rem; }
+dd { margin: .15rem 0; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Discounted Cash Flow (DCF) and Net Present Value Calculator</h1>
+  <section aria-labelledby="inputs-title">
+    <h2 id="inputs-title">Cash flow assumptions</h2>
+    <form id="assumptions">
+      <div class="fields">
+        <label>Initial net working capital investment ($)<input id="investment" type="number" step="any" min="0" value="30000000" required></label>
+        <label>End-of-Year-1 cash flow ($)<input id="year1" type="number" step="any" value="3000000" required></label>
+        <label>End-of-Year-2 cash flow before working capital recovery ($)<input id="year2" type="number" step="any" value="4000000" required></label>
+        <label>Working capital recovered at the end of Year 2 ($)<input id="recovery" type="number" step="any" min="0" value="30000000" required></label>
+        <label>Annual discount rate (%)<input id="rate" type="number" step="any" value="13" required aria-describedby="rate-help"><small id="rate-help">Enter 13 for 13%.</small></label>
+      </div>
+      <button type="reset">Reset example</button>
+    </form>
+    <p id="error" role="status" hidden></p>
+    <noscript><p>Enable JavaScript to use the calculator.</p></noscript>
+  </section>
+  <section aria-labelledby="results-title">
+    <h2 id="results-title">Cash flows and present values</h2>
+    <div class="table-scroll" role="region" aria-labelledby="results-title" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Measure</th><th scope="col">Now</th><th scope="col">End of Year 1</th><th scope="col">End of Year 2</th></tr></thead>
+        <tbody id="results"></tbody>
+      </table>
+    </div>
+    <div class="npv"><span id="npv-label">Net present value (NPV)</span><output id="npv" aria-labelledby="npv-label">—</output></div>
+    <p id="explanation"></p>
+  </section>
+  <section aria-labelledby="formulas-title">
+    <h2 id="formulas-title">Formulas and worked calculations</h2>
+    <dl>
+      <dt>Time-zero cash flow = −initial working capital investment</dt>
+      <dd id="initial-formula"></dd>
+      <dt>Year 2 cash flow = cash flow before recovery + working capital recovered</dt>
+      <dd id="year2-formula"></dd>
+      <dt>Present value factor in year t = 1 ÷ (1 + r)<sup>t</sup></dt>
+      <dd>Here, r is the annual discount rate written as a decimal.</dd>
+      <dd id="factor-formula"></dd>
+      <dt>Present value = cash flow × present value factor</dt>
+      <dd id="pv-formula"></dd>
+      <dt>NPV = present value now + Year 1 present value + Year 2 present value</dt>
+      <dd id="npv-formula"></dd>
+    </dl>
+  </section>
+</main>
+<script>
+const form = document.getElementById('assumptions');
+const inputs = [...form.querySelectorAll('input')];
+const results = document.getElementById('results');
+const npv = document.getElementById('npv');
+const explanation = document.getElementById('explanation');
+const error = document.getElementById('error');
+const formulaFields = ['initial', 'year2', 'factor', 'pv', 'npv'].map(name =>
+  document.getElementById(name + '-formula'));
+const periods = ['Now', 'Year 1', 'Year 2'];
+const currency = new Intl.NumberFormat('en-US', {
+  style: 'currency', currency: 'USD', maximumFractionDigits: 0
+});
+const percent = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 15});
+const money = value => currency.format(Math.sign(value) * Math.round(Math.abs(value)) || 0).replace('-', '−');
+const factorText = value => Number(value.toPrecision(12)).toString();
+
+function update() {
+  const [investment, year1, year2, recovery, ratePercent] = inputs.map(input => input.valueAsNumber);
+  const rate = ratePercent / 100;
+  const flows = [-investment, year1, year2 + recovery];
+  const factors = [1, (1 + rate) ** -1, (1 + rate) ** -2];
+  const values = flows.map((flow, index) => flow * factors[index]);
+  const total = values.reduce((sum, value) => sum + value, 0);
+
+  let message = '';
+  if (inputs.some(input => !input.validity.valid)) {
+    message = 'Enter a valid number in every field. Initial investment and working capital recovery must be zero or greater.';
+  } else if (ratePercent <= -100) {
+    message = 'Enter an annual discount rate greater than −100%.';
+  } else if (!Number.isFinite(total)) {
+    message = 'These inputs produce a value outside the supported calculation range.';
+  }
+
+  error.textContent = message;
+  error.hidden = !message;
+  const measures = [
+    ['Cash flow', flows, money],
+    ['Present value factor', factors, factorText],
+    ['Present value', values, money]
+  ];
+  results.innerHTML = measures.map(([label, amounts, format]) =>
+    '<tr><th scope="row">' + label + '</th>'
+    + amounts.map(amount => '<td>' + (message ? '—' : format(amount)) + '</td>').join('')
+    + '</tr>').join('');
+
+  if (message) {
+    npv.value = '—';
+    explanation.textContent = '';
+    formulaFields.forEach(field => { field.textContent = '—'; });
+    return;
+  }
+
+  npv.value = money(total);
+  const requiredReturn = 'At a ' + percent.format(ratePercent) + '% required return, ';
+  if (Math.abs(total) < 0.5) {
+    explanation.textContent = requiredReturn + 'the present value of future cash flows equals the initial investment to the nearest dollar.';
+  } else {
+    const difference = total > 0 ? ' more ' : ' less ';
+    const cashFlowType = year1 >= 0 && flows[2] >= 0 ? 'cash inflows' : 'net cash flows';
+    explanation.textContent = requiredReturn + 'the future ' + cashFlowType + ' are worth about '
+      + money(Math.abs(total)) + difference + 'today than the initial investment.';
+  }
+
+  const work = [
+    '−(' + money(investment) + ') = ' + money(flows[0]),
+    money(year2) + ' + ' + money(recovery) + ' ≈ ' + money(flows[2]),
+    periods.map((period, index) => period + ' = 1 ÷ (1 + ' + rate + ')^' + index
+      + ' ≈ ' + factorText(factors[index])).join(' · '),
+    periods.map((period, index) => period + ' = ' + money(flows[index]) + ' × '
+      + factorText(factors[index]) + ' ≈ ' + money(values[index])).join(' · '),
+    values.map(money).join(' + ') + ' ≈ ' + money(total)
+  ];
+  formulaFields.forEach((field, index) => { field.textContent = work[index]; });
+}
+
+form.addEventListener('input', update);
+form.addEventListener('submit', event => event.preventDefault());
+form.addEventListener('reset', () => setTimeout(update, 0));
+update();
+</script>
+</body>
+</html>
